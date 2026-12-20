@@ -6,7 +6,7 @@
 Bu rehber, backend'in DigitalOcean yerine **Supabase** veritabanı ve **Vercel** üzerinde çalışması için yapılan kod ayarlarını ve adım adım kurulumu anlatır.
 
 > **Mevcut kurulum (2026-12-20):** Supabase projesi oluşturuldu: isim `rapidquiz`, ref `zytlsmusmscmvheqdevg`, bölge `eu-central-1`, pooler host `aws-0-eu-central-1.pooler.supabase.com`. Uygulama, `postgres` yerine bu proje için oluşturulan `rapidquiz_app` rolüyle (`rapidquiz_app.zytlsmusmscmvheqdevg`) bağlanır; parola Vercel `DATABASE_URL` (secret) ve lokal `.env` içindedir, repoya yazılmaz. Şema (`migrate`), seed (`seed_questions`) ve RLS sıkılaştırması (`harden_supabase`) çalıştırıldı: `public` şemasında 14 tablo, 5 kategori / 100 soru, tüm tablolarda RLS açık, `anon`/`authenticated` erişimi yok.
-> **Canlı URL'ler:** Backend `https://rapidquiz-backend.vercel.app` (Vercel projesi `rapidquiz-backend`), Frontend `https://rapidquiz-frontend.vercel.app` (Vercel projesi `rapidquiz-frontend`). Backend env: `DATABASE_URL` (transaction pooler 6543), `DJANGO_SECRET_KEY`, `DJANGO_DEBUG=False`, `CORS_ALLOWED_ORIGINS=https://rapidquiz-frontend.vercel.app`, `DRF_ANON_THROTTLE_RATE=300/min`. Frontend env: `VITE_API_BASE_URL=https://rapidquiz-backend.vercel.app/api/v1`.
+> **Canlı URL (tek adres):** `https://rapidquiz-frontend.vercel.app` (Vercel projesi `rapidquiz-frontend`). Frontend `vercel.json` üzerinden `/api`, `/admin`, `/static` yollarını `https://rapidquiz-backend.vercel.app` (Vercel projesi `rapidquiz-backend`) adresine proxy'ler; tarayıcıda tek origin kullanılır, CORS gerekmez. Frontend env: `VITE_API_BASE_URL=/api/v1`. Backend env: `DATABASE_URL` (transaction pooler 6543), `DJANGO_SECRET_KEY`, `DJANGO_DEBUG=False`, `DJANGO_ALLOWED_HOSTS=rapidquiz-frontend.vercel.app`, `DJANGO_CSRF_TRUSTED_ORIGINS=https://rapidquiz-frontend.vercel.app`, `CORS_ALLOWED_ORIGINS=https://rapidquiz-frontend.vercel.app` (opsiyonel), `DRF_ANON_THROTTLE_RATE=300/min`. Backend'e doğrudan da erişilebilir: `https://rapidquiz-backend.vercel.app`.
 
 ---
 
@@ -120,10 +120,10 @@ git push -u origin master
    | `DJANGO_SECRET_KEY` | `python -c "import secrets; print(secrets.token_urlsafe(50))"` çıktısı | Secret; Vercel'de `python` yoksa lokalden üretin |
    | `DJANGO_DEBUG` | `False` | Vercel'de tanımlanmazsa da otomatik `False` |
    | `DATABASE_URL` | Supabase **Transaction pooler (6543)** adresi (`...?sslmode=require`) | Secret |
-   | `CORS_ALLOWED_ORIGINS` | `https://<frontend-domain>` | Frontend deploy edildikten sonra doldurulur/güncellenir |
+   | `CORS_ALLOWED_ORIGINS` | `https://<frontend-domain>` | Tek URL proxy kullanılıyorsa opsiyonel; frontend farklı origin'den doğrudan backend'e istek atıyorsa gerekli |
    | `DRF_ANON_THROTTLE_RATE` | `300/min` (opsiyonel) | Varsayılan `120/min` |
-   | `DJANGO_ALLOWED_HOSTS` | (opsiyonel) `rapidquiz-backend.vercel.app` | Boş bırakılırsa `VERCEL_URL` / `VERCEL_PROJECT_PRODUCTION_URL` ve `.vercel.app` otomatik eklenir |
-   | `DJANGO_CSRF_TRUSTED_ORIGINS` | (opsiyonel) `https://<backend-domain>` | Vercel domainleri otomatik eklenir |
+   | `DJANGO_ALLOWED_HOSTS` | `rapidquiz-frontend.vercel.app` (tek URL proxy için) | Boş bırakılırsa `VERCEL_URL` / `VERCEL_PROJECT_PRODUCTION_URL` ve `.vercel.app` otomatik eklenir |
+   | `DJANGO_CSRF_TRUSTED_ORIGINS` | `https://rapidquiz-frontend.vercel.app` (proxy üzerinden `/admin/` için) | Vercel domainleri otomatik eklenir |
 
 4. **Deploy** → build (pip install + collectstatic) birkaç dakika sürer.
 5. Deploy tamamlanınca backend adresinizi not edin: `https://<proje>.vercel.app`.
@@ -138,10 +138,13 @@ Tarayıcıdan veya `curl` ile:
 
 | Adres | Beklenen |
 |---|---|
-| `https://<backend>.vercel.app/api/v1/health/` | `{"status":"ok"}` |
-| `https://<backend>.vercel.app/api/v1/categories/` | 5 kategori; seed sonrası her birinde `question_count: 20` |
-| `https://<backend>.vercel.app/api/docs/` | Swagger UI açılır |
-| `https://<backend>.vercel.app/admin/` | Admin login sayfası açılır |
+| `https://<frontend>.vercel.app/` | Quiz ana sayfası açılır |
+| `https://<frontend>.vercel.app/api/v1/health/` | `{"status":"ok"}` (proxy üzerinden) |
+| `https://<frontend>.vercel.app/api/v1/categories/` | 5 kategori; seed sonrası her birinde `question_count: 20` |
+| `https://<frontend>.vercel.app/api/docs/` | Swagger UI açılır |
+| `https://<frontend>.vercel.app/admin/` | Admin login sayfası açılır |
+| `https://<frontend>.vercel.app/scoreboard` | SPA deep-link yenilemede 200 döner |
+| `https://<backend>.vercel.app/api/v1/health/` | Doğrudan backend erişimi de `{"status":"ok"}` döner |
 
 ---
 
@@ -150,20 +153,29 @@ Tarayıcıdan veya `curl` ile:
 1. Vercel'de **Add New → Project** → `RapidQuizFrontend` reposunu içe aktarın.
 2. **Framework Preset:** Vite; **Build Command:** `npm run build`; **Output Directory:** `dist`; Node 22.
 3. **Environment Variables** (Production + Preview):
-   - `VITE_API_BASE_URL` = `https://<backend>.vercel.app/api/v1` (sonda `/` yok).
+   - `VITE_API_BASE_URL` = `/api/v1` (same-origin; `/api/*` istekleri `vercel.json` ile backend'e proxy'lenir). Frontend farklı origin'den doğrudan backend'e bağlanacaksa `https://<backend>.vercel.app/api/v1` yazılabilir; bu durumda backend'de `CORS_ALLOWED_ORIGINS` ayarlanmalıdır.
    - Vite env değişkenleri build sırasında gömülür; değiştirince **Redeploy** şart.
-4. SPA deep-link yenilemeleri (`/scoreboard` vb.) için frontend kökünde `vercel.json`:
+4. Tek URL (frontend origin'i) için frontend kökündeki `vercel.json`: `/api`, `/admin`, `/static` yollarını backend'e proxy'ler, kalan yolları SPA'ya (`/index.html`) yönlendirir:
    ```json
    {
-     "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+     "rewrites": [
+       { "source": "/api", "destination": "https://<backend>.vercel.app/api/" },
+       { "source": "/api/(.*)", "destination": "https://<backend>.vercel.app/api/$1" },
+       { "source": "/admin", "destination": "https://<backend>.vercel.app/admin/" },
+       { "source": "/admin/(.*)", "destination": "https://<backend>.vercel.app/admin/$1" },
+       { "source": "/static/(.*)", "destination": "https://<backend>.vercel.app/static/$1" },
+       { "source": "/(.*)", "destination": "/index.html" }
+     ]
    }
    ```
-5. Frontend deploy edildikten sonra backend Vercel projesinde `CORS_ALLOWED_ORIGINS` değerini gerçek frontend origin'ine ayarlayın:
+   > `/api/:path*` gibi `:path*` kalıpları **sonda `/` olan** yolları eşleştirmez (ör. `/api/v1/health/` SPA'ya düşer); bu yüzden `/(.*)` + `$1` regex kalıbı kullanılır.
+5. Backend'de proxy host'larına izin verin (Production + Preview) ve **Redeploy** edin:
    ```text
-   CORS_ALLOWED_ORIGINS=https://<frontend>.vercel.app
+   DJANGO_ALLOWED_HOSTS=rapidquiz-frontend.vercel.app
+   DJANGO_CSRF_TRUSTED_ORIGINS=https://rapidquiz-frontend.vercel.app
+   CORS_ALLOWED_ORIGINS=https://rapidquiz-frontend.vercel.app   # opsiyonel, same-origin proxy'de gerekmez
    ```
-   (Lokal test için `http://localhost:5173` eklenebilir.)
-6. Backend'i **Redeploy** edin.
+   (Lokal geliştirme için `CORS_ALLOWED_ORIGINS`'a `http://localhost:5173` eklenebilir.)
 
 ---
 
@@ -176,7 +188,9 @@ Tarayıcıdan veya `curl` ile:
 | Bağlantı zaman aşımı / `connection refused` | Doğrudan `db.<ref>.supabase.co` (IPv6) kullanılıyor; Vercel'den erişilemez. Pooler adresi kullanın. |
 | `relation "quiz_category" does not exist` | Supabase'e `migrate` çalıştırılmamış. Bölüm 3'teki komutu uygulayın. |
 | `DisallowedHost` / 400 | `DJANGO_ALLOWED_HOSTS` değerini kontrol edin; özel domain kullanıyorsanız ekleyin. |
-| Admin login CSRF hatası | `DJANGO_CSRF_TRUSTED_ORIGINS` değerine `https://<backend-domain>` ekleyin (özel domain için gerekli; Vercel domainleri otomatik). |
+| Admin login CSRF hatası | `DJANGO_CSRF_TRUSTED_ORIGINS` değerine `https://<backend-domain>` ekleyin (özel domain için gerekli; Vercel domainleri otomatik). Tek URL proxy kullanılıyorsa frontend origin'i de (`https://<frontend>.vercel.app`) eklenmelidir. |
+| Proxy'de `/api/v1/.../` istekleri JSON yerine `index.html` dönüyor | `vercel.json` içinde `/api/:path*` kullanılmış olabilir; `:path*` sonda `/` ile eşleşmez. `/api/(.*)` → `.../api/$1` regex kalıbına geçin. |
+| `DisallowedHost` proxy üzerinden `/api/` çağrılarında | Backend `DJANGO_ALLOWED_HOSTS` değerine frontend domain'ini (`rapidquiz-frontend.vercel.app`) ekleyin ve backend'i redeploy edin. |
 | Tarayıcıda CORS hatası | `CORS_ALLOWED_ORIGINS` frontend origin'iyle birebir aynı olmalı (şema + host, sonda `/` yok); değişiklik sonrası backend redeploy. |
 | Frontend istekleri `localhost:8000`'e gidiyor | Frontend'de `VITE_API_BASE_URL` eksik veya redeploy edilmemiş. |
 | Supabase projesi bir süre sonra yavaş/hatalı | Ücretsiz planda kullanılmayan proje duraklatılır (pause); panelden **Restore** edin. |
