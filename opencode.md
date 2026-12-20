@@ -1,8 +1,9 @@
 # Rapid Quiz — Proje & Deployment Notları (opencode.md)
 
-> Son güncelleme: 2026-12-17
+> Son güncelleme: 2026-12-20
 > Bu dosya, yeni bir OpenCode oturumunda projeye ve deployment'a hızlıca devam edebilmek için tutulan notlardır.
-> **Sıradaki iş:** DigitalOcean deployment'ını **manuel olarak tarayıcı (DigitalOcean Cloud paneli) üzerinden** yapmak. Kullanıcı, bir sonraki oturumda sıfırdan **App Platform (Docker backend)** ve **Static Site (Vue frontend)** deploy adımlarını adım adım anlatmamızı isteyecek. **DO CLI / DO MCP / API araçları kullanılmayacak** (kullanıcı manuel yapacak, biz yönlendireceğiz).
+> **Deployment hedefi:** Veritabanı **Supabase (PostgreSQL)**, deploy **Vercel**. Ayrıntılı rehber: `docs/deployment-supabase-vercel.md`.
+> **Sıradaki iş:** Kod/konfigürasyon ayarları tamam. Kullanıcı Supabase projesini (`eu-central-1`) ve Vercel projelerini (backend + frontend) oluşturup env değerlerini girecek; ardından lokalden `migrate` + `seed_questions` + `harden_supabase` çalıştırılacak.
 
 ---
 
@@ -140,146 +141,52 @@ docker run --rm -v "C:\Users\akino\Desktop\RapidQuizFrontend:/app" `
 
 ---
 
-## 6. Deployment Kararları & DigitalOcean Durumu
+## 6. Deployment Kararları — Supabase + Vercel
 
 ### Kararlaştırılan Plan
-- Sağlayıcı: **DigitalOcean App Platform** (manuel, tarayıcı üzerinden).
-- Bölge (region): **`fra1` (Frankfurt)**.
-- **Backend:** App Platform **Web Service** — GitHub repo `gokturkakinozsoy/RapidQuizBackend`, branch `master`, **Dockerfile** build, HTTP port `8000`, instance size `apps-s-1vcpu-0.5gb` (1 shared vCPU / 512 MiB, **$5/ay**), 1 instance, health check `/api/v1/health/`.
-- **Veritabanı:** DigitalOcean **Managed PostgreSQL 17**, size `db-s-1vcpu-1gb` (1 vCPU / 1 GiB RAM / 10 GiB disk, **~$15.15/ay**), 1 node, region `fra1`, isim `rapidquiz-db`. Backend app, DB'ye **Trusted Source** olarak eklenecek.
-- **Frontend:** App Platform **Static Site** — GitHub repo `gokturkakinozsoy/RapidQuizFrontend`, branch `master`, build `npm run build`, output `dist`, catchall `index.html`, **ücretsiz static site tier ($0)**.
-- **Tahmini toplam:** ~$20.15/ay + vergi.
-- Kullanıcı bu planı ve ücretli kaynak oluşturmayı onayladı.
+- **Veritabanı:** Supabase PostgreSQL (ücretsiz plan), bölge `eu-central-1` (Frankfurt).
+- **Backend:** Vercel (Hobby), Django ASGI Function (`config/asgi.py`), bölge `fra1`, `maxDuration: 30`, Python 3.12.
+  - Vercel, Django'yu `manage.py` üzerinden otomatik algılar; `collectstatic`'i otomatik çalıştırır ve statikleri CDN'den sunar. `api/index.py` / `builds` gerekmez.
+  - Bağlantı: Supabase **Transaction Pooler** (port 6543, `...pooler.supabase.com`, `?sslmode=require`). `settings.py` pooler için `prepare_threshold=None` + `DISABLE_SERVER_SIDE_CURSORS` uygular; `VERCEL` ortamında `CONN_MAX_AGE=0`.
+  - Migration'lar Vercel deploy'da çalışmaz; lokalden Supabase Session Pooler (5432) ile `migrate`, `seed_questions`, `harden_supabase` çalıştırılır.
+- **Frontend:** Vercel Static/Vite projesi (`RapidQuizFrontend`), `VITE_API_BASE_URL=https://<backend>.vercel.app/api/v1`, SPA için `vercel.json` rewrite → `/index.html`.
+- **Detaylı rehber:** `docs/deployment-supabase-vercel.md`
 
-### Önemli Bilinen Engel (2026-12-17)
-- DO API üzerinden Managed PostgreSQL oluşturma denemesi şu hatayla reddedildi:
-  `403 You need to provide a payment method before trying to create resources under your account`
-- Hesap durumu: bakiye `$0.00`, `status: "warning"` (`Your team has created the maximum allowed number of Droplets...`), kayıtlı ödeme yöntemi görünmüyor.
-- Kullanıcı ödeme yöntemi ekleyeceğini söyledi / bir sonraki oturumda manuel tarayıcıdan devam edilecek.
-- **Bir sonraki oturumun ilk kontrolü:** DigitalOcean Cloud → Billing → Payment methods kısmında ödeme yöntemi var mı? Yoksa kullanıcı eklemeli. (App Platform Static Site ücretsiz olsa da backend servisi + Managed DB ücretli olduğu için ödeme yöntemi gerekli.)
+### Hesap Durumu (2026-12-20)
+- **RapidQuiz Supabase projesi oluşturuldu:** ref `zytlsmusmscmvheqdevg`, isim `rapidquiz`, region `eu-central-1`, pooler `aws-0-eu-central-1.pooler.supabase.com` (5432 session / 6543 transaction). Uygulama rolü: `rapidquiz_app.zytlsmusmscmvheqdevg` (parola Vercel secret + lokal `.env`; repoda yok). `migrate` + `seed_questions` + `harden_supabase` tamamlandı: 14 tablo, 5 kategori, 100 soru, tüm public tablolarda RLS açık, anon erişimi yok.
+- Diğer Supabase projeleri: `kararsizim` (eu-central-1, ACTIVE_HEALTHY — başka bir Django uygulamasına ait, `polls_*` tabloları var), `Pizza` ve `gokturkakinozsoy's Project` (INACTIVE, ap-northeast-2). Bunlarla veri karıştırılmamalı.
+- Bağlı Vercel hesabında önceden 2 proje vardı: `kararsizim` (Django, canlı değil) ve `akin-fitness-salonu`. RapidQuiz backend projesi: `rapidquiz-backend` (GitHub `gokturkakinozsoy/RapidQuizBackend`, branch `master`).
 
-### Bizim Yapmayacağımız Şey
-- DO CLI, `doctl`, DO MCP tool'ları veya API ile kaynak **oluşturmayacağız**.
-- Kullanıcı her adımı tarayıcıdan kendisi tıklayacak; biz ekran ekran yönlendireceğiz ve her adımda girilecek değerleri vereceğiz. (Gerekirse sadece durum kontrolü/doğrulama için tarayıcıdan URL test edilebilir.)
+### Kaynak Oluşturma Yetkisi
+- Kullanıcı, 2026-12-20 oturumunda "MCP ile sen oluştur" diyerek Supabase + Vercel projelerinin MCP araçlarıyla oluşturulmasına ve yapılandırılmasına onay verdi.
 
 ---
 
-## 7. Bir Sonraki Oturum İçin Manuel Deployment Rehberi Taslağı
+## 7. Manuel Deployment Rehberi (Özet)
 
-> Kullanıcıya sıfırdan, adım adım anlatılacak. Sıra önemli: Backend URL'i belli olmadan frontend env'i, frontend URL'i belli olmadan backend CORS'u girilemez. Önce backend + DB, sonra frontend, sonra CORS güncellemesi.
+Tam adımlar: `docs/deployment-supabase-vercel.md`. Sıra:
 
-### Adım 0 — Ön Kontroller
-- DigitalOcean hesabında **ödeme yöntemi** ekli mi? (Billing → Payment methods)
-- Doğru team/hesap açık mı?
-- GitHub hesaplarında iki repo da `master` dalında güncel mi? (`RapidQuizBackend`, `RapidQuizFrontend`) — DO'nun GitHub erişimi yetkili mi?
-- Local'de `rapidquiz-db` vb. isim çakışması yok (henüz kaynak yok, apps/dbs boş).
+1. **Supabase projesi:** New project → `rapidquiz`, region `eu-central-1`, güçlü DB parolası. Connect → Transaction pooler (6543) adresini kopyala → Vercel `DATABASE_URL`. Session pooler (5432) adresini lokal `.env` için kullan.
+2. **Şema + seed + güvenlik (lokal):** `.env`'de `DATABASE_URL=<session pooler 5432>`; `python manage.py migrate`, `seed_questions`, `harden_supabase`, (opsiyonel) `createsuperuser`. RLS tüm `public` tablolarda açılır, `anon/authenticated` yetkileri kaldırılır. Ek olarak Supabase'de Data API kapatılabilir.
+3. **GitHub push:** Klasörde `.git` yoksa `git init`, `git add .`, commit, `git branch -M master`, remote `https://github.com/gokturkakinozsoy/RapidQuizBackend.git`, `git push -u origin master`.
+4. **Backend Vercel:** Import repo → Django preset (otomatik), root `./`, region `fra1`, Python 3.12. Env: `DJANGO_SECRET_KEY` (secret), `DJANGO_DEBUG=False`, `DATABASE_URL` (transaction pooler 6543), `CORS_ALLOWED_ORIGINS` (frontend deploy sonrası), opsiyonel `DRF_ANON_THROTTLE_RATE=300/min`. Host/CSRF için Vercel domainleri `settings.py` tarafından otomatik eklenir (`VERCEL_URL`, `VERCEL_PROJECT_PRODUCTION_URL`, `.vercel.app`). Deploy.
+5. **Doğrula:** `/api/v1/health/` → `{"status":"ok"}`; `/api/v1/categories/` → 5 kategori × `question_count: 20`; `/api/docs/`, `/admin/`.
+6. **Frontend Vercel:** `RapidQuizFrontend` import → Vite, build `npm run build`, output `dist`, Node 22, env `VITE_API_BASE_URL=https://<backend>.vercel.app/api/v1`, `vercel.json` SPA rewrite → `/index.html`. Deploy.
+7. **CORS bağla:** Backend'de `CORS_ALLOWED_ORIGINS=https://<frontend>.vercel.app` → Save → Redeploy. Canlıda ana sayfa → quiz → skor kaydet → scoreboard → deep-link F5 testi.
 
-### Adım 1 — Managed PostgreSQL Oluştur
-1. DigitalOcean paneli → **Databases** → **Create Database**.
-2. Engine: **PostgreSQL**; Version: **17**; Region: **Frankfurt (`fra1`)**.
-3. Plan: Basic/Shared; **1 vCPU / 1 GiB RAM / 10 GiB disk** (`db-s-1vcpu-1gb`, ~$15.15/ay); 1 node (Primary only; HA kapalı).
-4. Cluster adı: `rapidquiz-db` → Create Database.
-5. Cluster `online` olana kadar bekle.
-6. **Connection Details** sekmesinden connection string'i kopyala (ör. `postgresql://doadmin:...@...:25060/defaultdb?sslmode=require`). Parola gizli kalır; kullanıcı not alsın.
-   - Not: DO URI'sinde kullanıcı `doadmin`, DB adı `defaultdb` olabilir; `DATABASE_URL` olarak bu URI kullanılabilir. `dj-database-url` `postgres://` ve `postgresql://` ikisini de kabul eder; `sslmode=require` korunmalı.
-7. **Trusted Sources** (DB → Settings/Trusted Sources) bölümüne backend app ileride eklenecek (app oluşturulduktan sonra).
-
-### Adım 2 — Backend Web Service (Docker) Oluştur
-1. DigitalOcean → **Apps** → **Create App** → **GitHub** → repo `gokturkakinozsoy/RapidQuizBackend` → branch `master` → (isteğe bağlı Autodeploy: on) → Next.
-2. Kaynak türü: **Web Service** (Dockerfile var; App Platform Dockerfile'ı algılar).
-3. Ayarlar:
-   - Resource: 1 container; Size: **Basic / Shared Fixed, 1 vCPU / 512 MiB** (`apps-s-1vcpu-0.5gb`, $5/ay).
-   - Region: **fra1**.
-   - HTTP Port: **8000**.
-   - Dockerfile Path: `Dockerfile` (repo kökü).
-   - Health Check: HTTP GET `/api/v1/health/` (port 8000; initial delay ~10–30 sn, timeout 5 sn, failure threshold 9).
-   - App/component adı: `rapidquiz-api` (web component adı `web` kalabilir).
-4. **Environment Variables** (App-level veya component-level; en az RUN_AND_BUILD_TIME):
-   | Key | Değer | Not |
-   |---|---|---|
-   | `DJANGO_SECRET_KEY` | güçlü rastgele string (ör. `python -c "import secrets; print(secrets.token_urlsafe(50))"`) | Type: SECRET |
-   | `DJANGO_DEBUG` | `False` | |
-   | `DJANGO_ALLOWED_HOSTS` | `<backend-app-domain>` (ör. `rapidquiz-api-xxxxx.ondigitalocean.app`) — URL ilk deploy'dan sonra belli olur; başlangıçta `.ondigitalocean.app` yazılıp sonra daraltılabilir | |
-   | `DJANGO_CSRF_TRUSTED_ORIGINS` | `https://<backend-app-domain>` | admin login için |
-   | `DATABASE_URL` | Adım 1'deki connection string (`...?...sslmode=require`) | Type: SECRET önerilir |
-   | `CORS_ALLOWED_ORIGINS` | İlk aşamada placeholder (`https://placeholder.example`) veya frontend URL'i; Adım 4'te güncellenecek | |
-   | `PORT` | `8000` | DO otomatik ekleyebilir; garanti için eklenebilir |
-   | `DRF_ANON_THROTTLE_RATE` | (opsiyonel) `300/min` | varsayılan `120/min` |
-5. App adı: `rapidquiz-api` → **Create App**.
-6. İlk deploy başlar. Build (Docker + pip) birkaç dakika sürebilir.
-7. **Eğer deploy DB bağlantısı yüzünden başarısız olursa:** DB → **Trusted Sources** → backend uygulamasını (app UUID'si ile) ekle → backend app'te **Redeploy / Force Rebuild** yap. (`DATABASE_URL` doğru ve `sslmode=require` olduğundan emin ol.)
-8. Backend URL'i not et: `https://<backend-app-domain>`.
-9. Doğrulama (tarayıcı):
-   - `https://<backend-app-domain>/api/v1/health/` → `{"status":"ok"}`
-   - `https://<backend-app-domain>/api/v1/categories/` → 5 kategori, her biri `question_count: 0` olabilir (seed öncesi)
-   - `https://<backend-app-domain>/api/docs/` → Swagger açılıyor mu?
-10. **Seed** (tek sefer, idempotent): App Platform → backend app → **Console** → `python manage.py seed_questions`
-    - Ardından `/api/v1/categories/` → 5 kategori, her birinde `question_count: 20` (toplam 100 soru).
-    - (Opsiyonel admin kullanıcısı: Console'da `python manage.py createsuperuser`; `/admin/`.)
-11. **Önemli:** `DJANGO_ALLOWED_HOSTS` alanını gerçek backend domain'i ile güncelle (veya `.ondigitalocean.app` bırak; spec'te gerçek domain önerilir). Değişiklik kaydedilince app otomatik redeploy olur.
-
-### Adım 3 — Frontend Static Site Oluştur
-1. DigitalOcean → **Apps** → **Create App** → **GitHub** → repo `gokturkakinozsoy/RapidQuizFrontend` → branch `master` → Next.
-2. Kaynak türü: **Static Site**.
-3. Ayarlar:
-   - App/site adı: `rapidquiz-web`.
-   - Build Command: `npm run build`
-   - Output Directory: `dist`
-   - Catchall Document: `index.html` (SPA route yenilemeleri için; error document yerine bu seçilmeli).
-   - Environment: Node.js (`node-js`), `package.json` içinde `engines.node >=22.12.0` var. (Build Node sürümüyle ilgili hata alınırsa DO ayarlarında Node 22'ye zorlamak gerekebilir; ör. `.nvmrc` veya build env `NODE_VERSION=22`.)
-   - Region: `fra1` (static site CDN'li olsa da seçilebilir; backend ile aynı bölge önerilir).
-4. **Environment Variables (BUILD_TIME):**
-   | Key | Değer |
-   |---|---|
-   | `VITE_API_BASE_URL` | `https://<backend-app-domain>/api/v1` (sonda `/` olmadan; ör. `https://rapidquiz-api-xxxxx.ondigitalocean.app/api/v1`) |
-   - **Kritik:** Vite env değişkenleri build sırasında JS'e gömülür. Backend URL'i değişirse veya env sonradan eklenirse Static Site'ın **yeniden deploy/rebuild** edilmesi gerekir.
-5. Static Site ücretsiz tier'da ($0) oluşturulur → deploy tamamlanınca frontend URL'i not et: `https://<frontend-app-domain>` (ör. `https://rapidquiz-web-xxxxx.ondigitalocean.app`).
-
-### Adım 4 — CORS'u Bağla (Backend Env Güncelle)
-1. Backend app → Settings → Environment Variables → `CORS_ALLOWED_ORIGINS` değerini **gerçek frontend origin'i** ile değiştir:
-   - `https://<frontend-app-domain>` (şema + host; sonda `/` yok; birden fazla origin virgülle ayrılır)
-   - (Lokal test de isteniyorsa: `http://localhost:5173` eklenebilir ama production'da gerekmez.)
-2. Aynı ekranda `DJANGO_CSRF_TRUSTED_ORIGINS` = `https://<backend-app-domain>` ve `DJANGO_ALLOWED_HOSTS` = `<backend-app-domain>` (veya `.ondigitalocean.app`) olduğunu doğrula.
-3. Save → backend otomatik redeploy olur; deployment "Active" olana kadar bekle.
-
-### Adım 5 — Canlı Doğrulama
-Tarayıcıda frontend URL'ini aç ve kontrol et:
-1. Ana sayfa: 5 kategori kartı yüklenir (API CORS çalışıyor).
-2. Bir kategori seç → `3-2-1-Başla!` → 20 soru; her soruda 5 sn timer, ilerleme `1/20`, doğru/yanlış/süre doldu geri bildirimi, otomatik sonraki soru.
-3. Bitince Result ekranı; isim gir → "Skoru Kaydet" → Scoreboard yönlendirme + banner + ilgili kategori tab'ı.
-4. "Genel Top 10" tab'ı ve diğer kategori tab'ları çalışıyor mu?
-5. **Deep link yenileme:** `/scoreboard` sayfasında F5 → 404 olmamalı (catchall `index.html`).
-6. **Mobil görünüm:** kategori kartları, 56px seçenek butonları, tablolar.
-7. **Tarayıcı konsolu:** CORS / mixed content / 404 hatası olmamalı.
-8. Backend logları: App Platform → app → Logs; `gunicorn` erişim logları ve migrate/collectstatic çıktısı kontrol edilir.
-9. Test skorunu canlı DB'den temizlemek gerekirse Console:
-   `python manage.py shell -c "from quiz.models import Scoreboard, QuizSession; Scoreboard.objects.all().delete(); QuizSession.objects.all().delete(); print('temiz')"`
-
-### Olası Sorunlar & Çözümler
-- **Deploy fail / migrate hata:** DB Trusted Sources'a app eklenmemiş olabilir veya `DATABASE_URL` yanlış/`sslmode=require` eksik. Düzeltip redeploy.
-- **502 / health check fail:** Container 8000 portunu dinlemiyor olabilir; `PORT` env = 8000 ve `http_port` 8000; health path `/api/v1/health/`. Entrypoint migrate+collectstatic sürerken ilk health check'ler için `initial_delay_seconds` artırılabilir.
-- **CORS hatası:** Backend `CORS_ALLOWED_ORIGINS` birebir frontend origin'i olmalı (`https://...`, sonda `/` yok). Değişiklik sonrası backend redeploy.
-- **Frontend boş / API istekleri localhost'a gidiyor:** `VITE_API_BASE_URL` build-time env eksik veya değişiklikten sonra rebuild yapılmamış. Static Site'ı yeniden deploy et.
-- **`/scoreboard` yenilemesinde 404:** Static Site'ta Catchall Document `index.html` değil.
-- **Node build hatası:** Node sürümü 22.12+ değil; `package.json` `engines` alanına rağmen sorun olursa build ortamını Node 22'ye sabitle.
-- **`ALLOWED_HOSTS` 400 Bad Request:** Backend domain'i eklenmemiş; güncelle ve redeploy.
-- **Admin login CSRF hatası:** `DJANGO_CSRF_TRUSTED_ORIGINS=https://<backend-domain>` ekle.
-- **Rate limit (429):** `DRF_ANON_THROTTLE_RATE` düşükse artır (ör. `300/min`).
-- **Maliyet:** Static Site ücretsiz; backend servis $5/ay; Managed PostgreSQL ~$15.15/ay. Kullanılmayan kaynaklar (DB/app) panelden destroy edilirse ücret durur.
-
-### İsteğe Bağlı Sonraki Adımlar
-- `master`'a push'ta otomatik deploy (Deploy on Push) kontrolü.
-- Custom domain bağlama (frontend + backend) ve CORS/ALLOWED_HOSTS/CSRF güncelleme.
-- Backend için `DJANGO_DEBUG=False` ile admin statik dosyaları WhiteNoise üzerinden geliyor mu kontrolü.
-- Production seed'in bir kez çalıştırıldığını doğrulama (categories `question_count: 20`).
+### Vercel'e Özel Notlar
+- Env değişikliği sonrası **Redeploy** gerekir (özellikle `VITE_API_BASE_URL` build-time gömülür).
+- Supabase doğrudan bağlantı (`db.<ref>.supabase.co`) IPv6 olduğu için Vercel'den kullanılmaz; pooler zorunlu.
+- `DJANGO_DEBUG` Vercel'de tanımlı değilse otomatik `False`; `SESSION_COOKIE_SECURE`/`CSRF_COOKIE_SECURE` `not DEBUG` ile `True` olur.
+- Vercel `regions` `fra1` = Supabase `eu-central-1` (Frankfurt).
+- `.env` ve `.vercel` gitignore'da; secret'lar repoya girmez.
+- Vercel Hobby planı ücretsizdir; Supabase ücretsiz plan kullanılmayan projeyi duraklatabilir (Restore gerekir).
 
 ---
 
 ## 8. Bir Sonraki Oturumda İlk Mesaj İçin Hatırlatma
 
-Kullanıcı "DigitalOcean'a sıfırdan nasıl app ve static site deploy ederim, anlat" diyecek. Yanıt:
-- Önce ödeme yöntemi/hesap kontrolü.
-- Yukarıdaki Adım 1–5 sırasıyla, her adımda DigitalOcean panelindeki tam menü yolları ve alanlara girilecek değerlerle (tıklama tıklama) ilerle.
-- Biz kaynak oluşturmayacağız; kullanıcı manuel yapacak, biz sadece yönlendireceğiz ve her adım sonunda doğrulama isteyeceğiz.
-- Gerçek URL'ler oluştukça placeholder'ları (backend domain, frontend domain) güncelle.
-- Sorun olursa logs/health endpoint/CORS üzerinden teşhis öner.
+- Kullanıcı Supabase projesini oluşturduysa: pooler adreslerini al, lokal `.env` ile `migrate` + `seed_questions` + `harden_supabase` çalıştır, doğrula.
+- Vercel projelerini kullanıcı panelden oluşturur; env değerlerini adım adım ver. Kullanıcı açıkça isterse MCP (`tools.supabase`, `tools.vercel`) ile proje oluşturma/deploy yapılabilir.
+- Gerçek URL'ler belli oldukça `CORS_ALLOWED_ORIGINS`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS` değerlerini güncelle.
+- Sorun olursa `docs/deployment-supabase-vercel.md` §7 sorun giderme tablosuna bak.

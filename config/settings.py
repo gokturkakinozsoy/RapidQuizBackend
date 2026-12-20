@@ -1,12 +1,16 @@
 """Django settings for the Rapid Quiz backend."""
 import os
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import dj_database_url
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
+
+# Vercel Functions çalışırken bu değişkenler platform tarafından otomatik sağlanır.
+IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
 
 
 def env_bool(name: str, default: bool = False) -> bool:
@@ -24,11 +28,38 @@ def env_list(name: str, default: str = "") -> list[str]:
 SECRET_KEY = os.environ.get(
     "DJANGO_SECRET_KEY", "dev-insecure-secret-key-change-me-in-production"
 )
-DEBUG = env_bool("DJANGO_DEBUG", True)
+# Vercel'de DJANGO_DEBUG tanımlı değilse güvenli varsayılan kullanılır.
+DEBUG = env_bool("DJANGO_DEBUG", not IS_VERCEL)
+
+
+def _vercel_hosts() -> list[str]:
+    """Vercel'in otomatik atadığı domain'lerden host isimlerini çıkarır."""
+    hosts: list[str] = []
+    for name in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+        value = os.environ.get(name, "").strip()
+        if not value:
+            continue
+        parsed = urlparse(value if "://" in value else f"https://{value}")
+        if parsed.hostname and parsed.hostname not in hosts:
+            hosts.append(parsed.hostname)
+    return hosts
+
+
 ALLOWED_HOSTS = env_list(
     "DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,testserver"
 )
+for _host in _vercel_hosts():
+    if _host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(_host)
+if IS_VERCEL and ".vercel.app" not in ALLOWED_HOSTS:
+    # Preview deployment'ları için (rapidquiz-xxx.vercel.app).
+    ALLOWED_HOSTS.append(".vercel.app")
+
 CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS", "")
+for _host in _vercel_hosts():
+    _origin = f"https://{_host}"
+    if _origin not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(_origin)
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -78,11 +109,40 @@ ASGI_APPLICATION = "config.asgi.application"
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
 if DATABASE_URL:
+    # Supabase (PostgreSQL) veya lokal PostgreSQL.
+    # Sunucusuz Vercel ortamında kalıcı bağlantı tutmuyoruz (conn_max_age=0);
+    # bağlantı yönetimi Supabase pooler'ına bırakılır.
     DATABASES = {
-        "default": dj_database_url.parse(DATABASE_URL, conn_max_age=600)
+        "default": dj_database_url.parse(
+            DATABASE_URL,
+            conn_max_age=0 if IS_VERCEL else 600,
+        )
     }
+    _db = DATABASES["default"]
+    _parsed = urlparse(DATABASE_URL)
+    _query = parse_qs(_parsed.query)
+    _hostname = (_parsed.hostname or "").lower()
+    _port = _parsed.port
+
+    if IS_VERCEL:
+        _db["CONN_MAX_AGE"] = 0
+
+    # Supabase TLS zorunlu tutar; bağlantı adresinde sslmode verilmemişse ekle.
+    if _hostname.endswith("supabase.co") or _hostname.endswith("supabase.com"):
+        _options = _db.setdefault("OPTIONS", {})
+        if "sslmode" not in _options and "ssl" not in _options:
+            _options["sslmode"] = "require"
+
+    # Supabase Transaction Pooler (PgBouncer, port 6543) prepared statement
+    # desteklemez. psycopg3 için prepared statement'ları kapatıyoruz.
+    _is_transaction_pooler = (
+        _hostname.endswith("pooler.supabase.com") and _port == 6543
+    ) or _query.get("pgbouncer", ["false"])[0].lower() in {"1", "true", "yes"}
+    if _is_transaction_pooler:
+        _db.setdefault("OPTIONS", {})["prepare_threshold"] = None
+        _db["DISABLE_SERVER_SIDE_CURSORS"] = True
 else:
-    # Local development / test fallback when PostgreSQL is not configured.
+    # Lokal geliştirme / test fallback when PostgreSQL is not configured.
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
