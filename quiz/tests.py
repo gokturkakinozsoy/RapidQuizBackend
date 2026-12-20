@@ -467,3 +467,15 @@ class QuizAPITestCase(APITestCase):
         self.assertEqual(schema.status_code, 200)
         docs = self.client.get("/api/docs/")
         self.assertEqual(docs.status_code, 200)
+
+    def test_root_returns_api_index(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["status"], "ok")
+        self.assertEqual(data["health"], "/api/v1/health/")
+        self.assertEqual(data["docs"], "/api/docs/")
+
+    def test_favicon_no_content(self):
+        response = self.client.get("/favicon.ico")
+        self.assertEqual(response.status_code, 204)
