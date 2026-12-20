@@ -3,7 +3,7 @@
 > Son güncelleme: 2026-12-20
 > Bu dosya, yeni bir OpenCode oturumunda projeye ve deployment'a hızlıca devam edebilmek için tutulan notlardır.
 > **Deployment hedefi:** Veritabanı **Supabase (PostgreSQL)**, deploy **Vercel**. Ayrıntılı rehber: `docs/deployment-supabase-vercel.md`.
-> **Sıradaki iş:** Kod/konfigürasyon ayarları tamam. Kullanıcı Supabase projesini (`eu-central-1`) ve Vercel projelerini (backend + frontend) oluşturup env değerlerini girecek; ardından lokalden `migrate` + `seed_questions` + `harden_supabase` çalıştırılacak.
+> **Durum (2026-12-20):** Canlıya alındı. Backend: `https://rapidquiz-backend.vercel.app` (proje `rapidquiz-backend`, `prj_70RFjNedubPGSTdHcxlEEoBzC05f`), Frontend: `https://rapidquiz-frontend.vercel.app` (proje `rapidquiz-frontend`, `prj_jUC7WP96JKNqnphKAdg2qeIki2S3`). Supabase projesi: `zytlsmusmscmvheqdevg` (`eu-central-1`). Backend env: `DJANGO_SECRET_KEY`, `DJANGO_DEBUG=False`, `DATABASE_URL` (transaction pooler 6543, secret), `CORS_ALLOWED_ORIGINS=https://rapidquiz-frontend.vercel.app`, `DRF_ANON_THROTTLE_RATE=300/min`. Frontend env: `VITE_API_BASE_URL=https://rapidquiz-backend.vercel.app/api/v1`. GitHub push'ları otomatik deploy tetikler (backend `master`, frontend `master`). Lokal `.env` mevcut (gitignore'da).
 
 ---
 
@@ -155,27 +155,26 @@ docker run --rm -v "C:\Users\akino\Desktop\RapidQuizFrontend:/app" `
 ### Hesap Durumu (2026-12-20)
 - **RapidQuiz Supabase projesi oluşturuldu:** ref `zytlsmusmscmvheqdevg`, isim `rapidquiz`, region `eu-central-1`, pooler `aws-0-eu-central-1.pooler.supabase.com` (5432 session / 6543 transaction). Uygulama rolü: `rapidquiz_app.zytlsmusmscmvheqdevg` (parola Vercel secret + lokal `.env`; repoda yok). `migrate` + `seed_questions` + `harden_supabase` tamamlandı: 14 tablo, 5 kategori, 100 soru, tüm public tablolarda RLS açık, anon erişimi yok.
 - Diğer Supabase projeleri: `kararsizim` (eu-central-1, ACTIVE_HEALTHY — başka bir Django uygulamasına ait, `polls_*` tabloları var), `Pizza` ve `gokturkakinozsoy's Project` (INACTIVE, ap-northeast-2). Bunlarla veri karıştırılmamalı.
-- Bağlı Vercel hesabında önceden 2 proje vardı: `kararsizim` (Django, canlı değil) ve `akin-fitness-salonu`. RapidQuiz backend projesi: `rapidquiz-backend` (GitHub `gokturkakinozsoy/RapidQuizBackend`, branch `master`).
+- Bağlı Vercel hesabında önceden 2 proje vardı: `kararsizim` (Django, canlı değil) ve `akin-fitness-salonu`. RapidQuiz için oluşturulanlar: `rapidquiz-backend` (`prj_70RFjNedubPGSTdHcxlEEoBzC05f`, GitHub `gokturkakinozsoy/RapidQuizBackend`, branch `master`, framework `django`, region `fra1`) ve `rapidquiz-frontend` (`prj_jUC7WP96JKNqnphKAdg2qeIki2S3`, GitHub `gokturkakinozsoy/RapidQuizFrontend`, branch `master`, framework `vite`, `dist`). Frontend reposuna SPA deep-link için `vercel.json` rewrite eklendi (commit `759a735`).
 
 ### Kaynak Oluşturma Yetkisi
 - Kullanıcı, 2026-12-20 oturumunda "MCP ile sen oluştur" diyerek Supabase + Vercel projelerinin MCP araçlarıyla oluşturulmasına ve yapılandırılmasına onay verdi.
 
 ---
 
-## 7. Manuel Deployment Rehberi (Özet)
+## 7. Deployment Rehberi (Özet — tamamlandı)
 
-Tam adımlar: `docs/deployment-supabase-vercel.md`. Sıra:
+Tam adımlar: `docs/deployment-supabase-vercel.md`.
 
-1. **Supabase projesi:** New project → `rapidquiz`, region `eu-central-1`, güçlü DB parolası. Connect → Transaction pooler (6543) adresini kopyala → Vercel `DATABASE_URL`. Session pooler (5432) adresini lokal `.env` için kullan.
-2. **Şema + seed + güvenlik (lokal):** `.env`'de `DATABASE_URL=<session pooler 5432>`; `python manage.py migrate`, `seed_questions`, `harden_supabase`, (opsiyonel) `createsuperuser`. RLS tüm `public` tablolarda açılır, `anon/authenticated` yetkileri kaldırılır. Ek olarak Supabase'de Data API kapatılabilir.
-3. **GitHub push:** Klasörde `.git` yoksa `git init`, `git add .`, commit, `git branch -M master`, remote `https://github.com/gokturkakinozsoy/RapidQuizBackend.git`, `git push -u origin master`.
-4. **Backend Vercel:** Import repo → Django preset (otomatik), root `./`, region `fra1`, Python 3.12. Env: `DJANGO_SECRET_KEY` (secret), `DJANGO_DEBUG=False`, `DATABASE_URL` (transaction pooler 6543), `CORS_ALLOWED_ORIGINS` (frontend deploy sonrası), opsiyonel `DRF_ANON_THROTTLE_RATE=300/min`. Host/CSRF için Vercel domainleri `settings.py` tarafından otomatik eklenir (`VERCEL_URL`, `VERCEL_PROJECT_PRODUCTION_URL`, `.vercel.app`). Deploy.
-5. **Doğrula:** `/api/v1/health/` → `{"status":"ok"}`; `/api/v1/categories/` → 5 kategori × `question_count: 20`; `/api/docs/`, `/admin/`.
-6. **Frontend Vercel:** `RapidQuizFrontend` import → Vite, build `npm run build`, output `dist`, Node 22, env `VITE_API_BASE_URL=https://<backend>.vercel.app/api/v1`, `vercel.json` SPA rewrite → `/index.html`. Deploy.
-7. **CORS bağla:** Backend'de `CORS_ALLOWED_ORIGINS=https://<frontend>.vercel.app` → Save → Redeploy. Canlıda ana sayfa → quiz → skor kaydet → scoreboard → deep-link F5 testi.
+1. **Supabase projesi:** `rapidquiz` (`zytlsmusmscmvheqdevg`, `eu-central-1`) oluşturuldu; uygulama rolü `rapidquiz_app.<ref>` (parola Vercel `DATABASE_URL` secret + lokal `.env`). Pooler host `aws-0-eu-central-1.pooler.supabase.com` (5432 session, 6543 transaction).
+2. **Şema + seed + güvenlik:** Lokalden çalıştırıldı ve doğrulandı: 14 tablo, 5 kategori, 100 soru, tüm `public` tablolarında RLS açık, `anon` select yetkisi yok. Yeni migration sonrası lokalden `python manage.py migrate` (`.env` session pooler 5432) çalıştırılmalı; `harden_supabase` yeniden çalıştırılabilir (idempotent).
+3. **GitHub:** Backend commit `b6d7d41` (`chore: configure Supabase and Vercel deployment`), Frontend commit `759a735` (`chore: add Vercel SPA rewrite for deep links`) → `master` dalına push edildi. Push'lar Vercel otomatik deploy'unu tetikler.
+4. **Backend Vercel:** `rapidquiz-backend` → `https://rapidquiz-backend.vercel.app`. Env: `DJANGO_SECRET_KEY` (sensitive), `DJANGO_DEBUG=False`, `DATABASE_URL` (6543 pooler, sensitive), `CORS_ALLOWED_ORIGINS=https://rapidquiz-frontend.vercel.app`, `DRF_ANON_THROTTLE_RATE=300/min`. Host/CSRF Vercel domainlerinden otomatik gelir.
+5. **Frontend Vercel:** `rapidquiz-frontend` → `https://rapidquiz-frontend.vercel.app`. Env: `VITE_API_BASE_URL=https://rapidquiz-backend.vercel.app/api/v1`; `vercel.json` SPA rewrite → `/index.html`.
+6. **Doğrulama:** `https://rapidquiz-backend.vercel.app/api/v1/health/` → `{"status":"ok"}`; `/api/v1/categories/` → 5 kategori × `question_count: 20`.
 
 ### Vercel'e Özel Notlar
-- Env değişikliği sonrası **Redeploy** gerekir (özellikle `VITE_API_BASE_URL` build-time gömülür).
+- Env değişikliği sonrası **Redeploy** gerekir (özellikle `VITE_API_BASE_URL` build-time gömülür). Env değişince MCP `create_deployment` ile `forceNew: "1"` kullanılabilir.
 - Supabase doğrudan bağlantı (`db.<ref>.supabase.co`) IPv6 olduğu için Vercel'den kullanılmaz; pooler zorunlu.
 - `DJANGO_DEBUG` Vercel'de tanımlı değilse otomatik `False`; `SESSION_COOKIE_SECURE`/`CSRF_COOKIE_SECURE` `not DEBUG` ile `True` olur.
 - Vercel `regions` `fra1` = Supabase `eu-central-1` (Frankfurt).
@@ -184,9 +183,10 @@ Tam adımlar: `docs/deployment-supabase-vercel.md`. Sıra:
 
 ---
 
-## 8. Bir Sonraki Oturumda İlk Mesaj İçin Hatırlatma
+## 8. Bir Sonraki Oturum İçin Notlar
 
-- Kullanıcı Supabase projesini oluşturduysa: pooler adreslerini al, lokal `.env` ile `migrate` + `seed_questions` + `harden_supabase` çalıştır, doğrula.
-- Vercel projelerini kullanıcı panelden oluşturur; env değerlerini adım adım ver. Kullanıcı açıkça isterse MCP (`tools.supabase`, `tools.vercel`) ile proje oluşturma/deploy yapılabilir.
-- Gerçek URL'ler belli oldukça `CORS_ALLOWED_ORIGINS`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS` değerlerini güncelle.
+- Canlı URL'ler: backend `https://rapidquiz-backend.vercel.app` (`/api/v1/health/`, `/api/v1/categories/`, `/api/docs/`, `/admin/`), frontend `https://rapidquiz-frontend.vercel.app`.
+- Supabase MCP proje ref: `zytlsmusmscmvheqdevg`; Vercel MCP team ID: `team_MtUu8VJGn4n973jEHDIfavmy`.
+- Yeni migration eklenirse: lokal `.env` (session pooler 5432) ile `python manage.py migrate` + gerekirse `harden_supabase`; ardından GitHub push (Vercel otomatik deploy).
+- Admin kullanıcısı henüz oluşturulmadı (gerekirse `python manage.py createsuperuser` lokalden Supabase'e karşı çalıştırılır).
 - Sorun olursa `docs/deployment-supabase-vercel.md` §7 sorun giderme tablosuna bak.

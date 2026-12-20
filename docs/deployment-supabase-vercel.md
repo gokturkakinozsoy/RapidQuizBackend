@@ -6,6 +6,7 @@
 Bu rehber, backend'in DigitalOcean yerine **Supabase** veritabanı ve **Vercel** üzerinde çalışması için yapılan kod ayarlarını ve adım adım kurulumu anlatır.
 
 > **Mevcut kurulum (2026-12-20):** Supabase projesi oluşturuldu: isim `rapidquiz`, ref `zytlsmusmscmvheqdevg`, bölge `eu-central-1`, pooler host `aws-0-eu-central-1.pooler.supabase.com`. Uygulama, `postgres` yerine bu proje için oluşturulan `rapidquiz_app` rolüyle (`rapidquiz_app.zytlsmusmscmvheqdevg`) bağlanır; parola Vercel `DATABASE_URL` (secret) ve lokal `.env` içindedir, repoya yazılmaz. Şema (`migrate`), seed (`seed_questions`) ve RLS sıkılaştırması (`harden_supabase`) çalıştırıldı: `public` şemasında 14 tablo, 5 kategori / 100 soru, tüm tablolarda RLS açık, `anon`/`authenticated` erişimi yok.
+> **Canlı URL'ler:** Backend `https://rapidquiz-backend.vercel.app` (Vercel projesi `rapidquiz-backend`), Frontend `https://rapidquiz-frontend.vercel.app` (Vercel projesi `rapidquiz-frontend`). Backend env: `DATABASE_URL` (transaction pooler 6543), `DJANGO_SECRET_KEY`, `DJANGO_DEBUG=False`, `CORS_ALLOWED_ORIGINS=https://rapidquiz-frontend.vercel.app`, `DRF_ANON_THROTTLE_RATE=300/min`. Frontend env: `VITE_API_BASE_URL=https://rapidquiz-backend.vercel.app/api/v1`.
 
 ---
 
